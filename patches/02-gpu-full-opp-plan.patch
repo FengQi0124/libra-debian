@@ -1,0 +1,46 @@
+diff --git a/arch/arm64/boot/dts/qcom/msm8992.dtsi b/arch/arm64/boot/dts/qcom/msm8992.dtsi
+--- a/arch/arm64/boot/dts/qcom/msm8992.dtsi
++++ b/arch/arm64/boot/dts/qcom/msm8992.dtsi
+@@ -42,9 +42,20 @@
+ 
+ 		gpu_opp_table: opp-table {
+ 			compatible = "operating-points-v2";
+-			/* Initial bring-up subset of the factory plan. */
++			/*
++			 * Full MSM8992 factory graphics plan (also used by
++			 * Nexus 5X bullhead): 600/490/450/367/300/180/27 MHz.
++			 * The RPM gfx3d clock interface selects the matching
++			 * GFX clock/voltage level; Linux keeps its corner-2
++			 * minimum vote in required-opps above.
++			 */
++			opp-27000000 { opp-hz = /bits/ 64 <27000000>; };
+ 			opp-180000000 { opp-hz = /bits/ 64 <180000000>; };
+ 			opp-300000000 { opp-hz = /bits/ 64 <300000000>; };
++			opp-367000000 { opp-hz = /bits/ 64 <367000000>; };
++			opp-450000000 { opp-hz = /bits/ 64 <450000000>; };
++			opp-490000000 { opp-hz = /bits/ 64 <490000000>; };
++			opp-600000000 { opp-hz = /bits/ 64 <600000000>; };
+ 		};
+ 	};
+ 
+diff --git a/tools/libra/tests/gpu-tests.py b/tools/libra/tests/gpu-tests.py
+--- a/tools/libra/tests/gpu-tests.py
++++ b/tools/libra/tests/gpu-tests.py
+@@ -74,7 +74,7 @@
+ assert prop('/soc/iommu@fdb10000/iommu-ctx@8000', 'qcom,ctx-asid') == '0'
+ assert prop('/soc/iommu@fdb10000/iommu-ctx@8000', 'interrupts') == '0 f1 4'
+ assert prop('/soc/sram@fdd00000', 'ranges') == '0 fec00000 100000'
+-for hz in (180000000, 300000000):
++for hz in (27000000, 180000000, 300000000, 367000000, 450000000, 490000000, 600000000):
+     assert prop(f'/soc/gpu@fdb00000/opp-table/opp-{hz}', 'opp-hz') == f'0 {hz:x}'
+ boot = (W / 'build/boot-libra-alpine-drm.img').read_bytes()
+ args = boot[64:576].split(b'\0')[0].decode().split()
+@@ -82,7 +82,7 @@
+ assert 'msm8992_probe' in ocmem and 'held for manual activation' in ocmem
+ assert 'held for manual activation' in source
+ assert not any('allow_vram_carveout=1' in a for a in args)
+-print('PASS GPU DT: OEM context/IRQ/OCMEM, 180-300MHz, manual activation gates and IOMMU protection retained')
++print('PASS GPU DT: OEM context/IRQ/OCMEM, full 27-600MHz plan, manual activation gates and IOMMU protection retained')
+ 
+ for name in ('extract-libra-gpu-firmware.py', 'install-libra-gpu.sh', 'build-debian-rootfs.sh', 'build-debian-boot.sh', 'build-libra-mesa.py'):
+     assert (W / 'scripts' / name).read_bytes() == (W / 'linux/tools/libra/scripts' / name).read_bytes()

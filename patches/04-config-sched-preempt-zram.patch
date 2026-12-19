@@ -1,0 +1,29 @@
+diff --git a/tools/libra/cfg/msm8992-libra.config b/tools/libra/cfg/msm8992-libra.config
+--- a/tools/libra/cfg/msm8992-libra.config
++++ b/tools/libra/cfg/msm8992-libra.config
+@@ -4,8 +4,12 @@
+ CONFIG_ARCH_QCOM=y
+ CONFIG_QCOM_MSM8992_CPU_OPS=y
+ CONFIG_SMP=y
+-CONFIG_SCHED_MC=n
++CONFIG_SCHED_MC=y
++CONFIG_SCHED_AUTOGROUP=y
+ CONFIG_NR_CPUS=6
++# Desktop responsiveness: allow kernel preemption instead of PREEMPT_NONE.
++# Note: this changes module vermagic, so matching modules must be rebuilt.
++CONFIG_PREEMPT=y
+ CONFIG_ARM_PSCI_FW=y
+ CONFIG_ARM64_4K_PAGES=y
+ CONFIG_EXPERT=y
+@@ -139,6 +143,11 @@
+ CONFIG_F2FS_FS_XATTR=y
+ CONFIG_F2FS_FS_POSIX_ACL=y
+ CONFIG_F2FS_FS_SECURITY=y
++# Compressed RAM swap for the 2 GiB RAM handset (configured by libra-zram.service).
++CONFIG_SWAP=y
++CONFIG_ZRAM=y
++CONFIG_ZRAM_BACKEND_LZ4=y
++CONFIG_ZRAM_DEF_COMP_LZ4=y
+ CONFIG_PARTITION_ADVANCED=y
+ CONFIG_EFI_PARTITION=y
+ CONFIG_USB_SUPPORT=y

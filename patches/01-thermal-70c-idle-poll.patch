@@ -1,0 +1,175 @@
+diff --git a/arch/arm64/boot/dts/qcom/msm8992-xiaomi-libra.dts b/arch/arm64/boot/dts/qcom/msm8992-xiaomi-libra.dts
+--- a/arch/arm64/boot/dts/qcom/msm8992-xiaomi-libra.dts
++++ b/arch/arm64/boot/dts/qcom/msm8992-xiaomi-libra.dts
+@@ -148,11 +148,16 @@
+ 		nvmem-cell-names = "cpr-row62", "cpr-row137", "cpr-row22", "cpr-row138", "cpr-row139", "cpr-row140", "cpr-row56", "cpr-row57", "cpr-row136", "speedbin";
+ 	};
+ 
+-	/* Factory polling, mitigation and emergency temperature limits. */
++	/*
++	 * Factory sensor mapping and 115 C emergency limit. Passive CPU
++	 * mitigation starts at 70 C (10 C hysteresis) instead of the very
++	 * conservative 60 C, and idle polling runs at 1 s while passive
++	 * throttling still polls every 250 ms.
++	 */
+ 	thermal-zones {
+ 		tsens0-thermal {
+ 			polling-delay-passive = <250>;
+-			polling-delay = <250>;
++			polling-delay = <1000>;
+ 			thermal-sensors = <&tsens 0>;
+ 			trips {
+ 				critical {
+@@ -164,7 +169,7 @@
+ 		};
+ 		tsens1-thermal {
+ 			polling-delay-passive = <250>;
+-			polling-delay = <250>;
++			polling-delay = <1000>;
+ 			thermal-sensors = <&tsens 1>;
+ 			trips {
+ 				critical {
+@@ -176,7 +181,7 @@
+ 		};
+ 		tsens2-thermal {
+ 			polling-delay-passive = <250>;
+-			polling-delay = <250>;
++			polling-delay = <1000>;
+ 			thermal-sensors = <&tsens 2>;
+ 			trips {
+ 				critical {
+@@ -188,7 +193,7 @@
+ 		};
+ 		tsens3-thermal {
+ 			polling-delay-passive = <250>;
+-			polling-delay = <250>;
++			polling-delay = <1000>;
+ 			thermal-sensors = <&tsens 3>;
+ 			trips {
+ 				critical {
+@@ -200,7 +205,7 @@
+ 		};
+ 		tsens4-thermal {
+ 			polling-delay-passive = <250>;
+-			polling-delay = <250>;
++			polling-delay = <1000>;
+ 			thermal-sensors = <&tsens 4>;
+ 			trips {
+ 				critical {
+@@ -212,7 +217,7 @@
+ 		};
+ 		tsens5-thermal {
+ 			polling-delay-passive = <250>;
+-			polling-delay = <250>;
++			polling-delay = <1000>;
+ 			thermal-sensors = <&tsens 5>;
+ 			trips {
+ 				critical {
+@@ -224,11 +229,11 @@
+ 		};
+ 		tsens7-thermal {
+ 			polling-delay-passive = <250>;
+-			polling-delay = <250>;
++			polling-delay = <1000>;
+ 			thermal-sensors = <&tsens 7>;
+ 			trips {
+ 				tsens7_passive: passive {
+-					temperature = <60000>;
++					temperature = <70000>;
+ 					hysteresis = <10000>;
+ 					type = "passive";
+ 				};
+@@ -247,11 +252,11 @@
+ 		};
+ 		tsens9-thermal {
+ 			polling-delay-passive = <250>;
+-			polling-delay = <250>;
++			polling-delay = <1000>;
+ 			thermal-sensors = <&tsens 9>;
+ 			trips {
+ 				tsens9_passive: passive {
+-					temperature = <60000>;
++					temperature = <70000>;
+ 					hysteresis = <10000>;
+ 					type = "passive";
+ 				};
+@@ -270,11 +275,11 @@
+ 		};
+ 		tsens10-thermal {
+ 			polling-delay-passive = <250>;
+-			polling-delay = <250>;
++			polling-delay = <1000>;
+ 			thermal-sensors = <&tsens 10>;
+ 			trips {
+ 				tsens10_passive: passive {
+-					temperature = <60000>;
++					temperature = <70000>;
+ 					hysteresis = <10000>;
+ 					type = "passive";
+ 				};
+@@ -293,7 +298,7 @@
+ 		};
+ 		tsens11-thermal {
+ 			polling-delay-passive = <250>;
+-			polling-delay = <250>;
++			polling-delay = <1000>;
+ 			thermal-sensors = <&tsens 11>;
+ 			trips {
+ 				critical {
+@@ -305,7 +310,7 @@
+ 		};
+ 		tsens12-thermal {
+ 			polling-delay-passive = <250>;
+-			polling-delay = <250>;
++			polling-delay = <1000>;
+ 			thermal-sensors = <&tsens 12>;
+ 			trips {
+ 				critical {
+@@ -317,11 +322,11 @@
+ 		};
+ 		tsens13-thermal {
+ 			polling-delay-passive = <250>;
+-			polling-delay = <250>;
++			polling-delay = <1000>;
+ 			thermal-sensors = <&tsens 13>;
+ 			trips {
+ 				tsens13_passive: passive {
+-					temperature = <60000>;
++					temperature = <70000>;
+ 					hysteresis = <10000>;
+ 					type = "passive";
+ 				};
+@@ -340,11 +345,11 @@
+ 		};
+ 		tsens14-thermal {
+ 			polling-delay-passive = <250>;
+-			polling-delay = <250>;
++			polling-delay = <1000>;
+ 			thermal-sensors = <&tsens 14>;
+ 			trips {
+ 				tsens14_passive: passive {
+-					temperature = <60000>;
++					temperature = <70000>;
+ 					hysteresis = <10000>;
+ 					type = "passive";
+ 				};
+diff --git a/tools/libra/tests/cpu-thermal-dt-tests.py b/tools/libra/tests/cpu-thermal-dt-tests.py
+--- a/tools/libra/tests/cpu-thermal-dt-tests.py
++++ b/tools/libra/tests/cpu-thermal-dt-tests.py
+@@ -35,11 +35,15 @@
+     assert prop(native, zone + "/trips/critical", "temperature") == [prop(factory, oem_thermal, "qcom,therm-reset-temp")[0] * 1000]
+     if sensor_id in (7, 9, 10, 13, 14):
+         trip = zone + "/trips/passive"
+-        assert prop(native, trip, "temperature") == [prop(factory, oem_thermal, "qcom,limit-temp")[0] * 1000]
++        # Tuned policy: keep factory 10 C hysteresis but start throttling at 70 C.
++        assert prop(factory, oem_thermal, "qcom,limit-temp") == [60]
++        assert prop(native, trip, "temperature") == [70000]
+         assert prop(native, trip, "hysteresis") == [prop(factory, oem_thermal, "qcom,temp-hysteresis")[0] * 1000]
+         cpus = prop(native, zone + "/cooling-maps/map", "cooling-device")[::3]
+         expected = [0, 4] if sensor_id == 7 else [0 if sensor_id in (9, 10) else 4]
+         assert cpus == [prop(native, f"/cpus/cpu@{0 if c == 0 else 0x100:x}", "phandle")[0] for c in expected]
++    # Idle polling is slowed 4x; active passive cooling still uses factory 250 ms.
++    assert prop(native, zone, "polling-delay") == [1000]
+ 
+ clock = "/soc/clock-controller@f9015000"
+ oem_clock = "/soc/qcom,cpu-clock-8992@f9015000"

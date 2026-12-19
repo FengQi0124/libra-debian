@@ -1,0 +1,91 @@
+diff --git a/tools/libra/debian/usr/sbin/libra-finalize-rootfs b/tools/libra/debian/usr/sbin/libra-finalize-rootfs
+--- a/tools/libra/debian/usr/sbin/libra-finalize-rootfs
++++ b/tools/libra/debian/usr/sbin/libra-finalize-rootfs
+@@ -9,9 +9,10 @@
+  /usr/local/bin/libra-keyboard /usr/local/bin/libra-maximize-windows \
+  /usr/local/bin/libra-desktop-action /usr/local/bin/libra-brightness \
+  /usr/local/bin/libra-battery-setup /usr/sbin/libra-battery-status /usr/sbin/libra-gpu-test /usr/sbin/libra-gpu-prepare /usr/sbin/libra-desktop-ready /usr/local/bin/libra-xfce-session \
+- /usr/local/bin/libra-xfce-wayland-session /usr/sbin/libra-wayland /usr/sbin/libra-wayland-return /usr/sbin/libra-wayland-exit
++ /usr/local/bin/libra-xfce-wayland-session /usr/sbin/libra-wayland /usr/sbin/libra-wayland-return /usr/sbin/libra-wayland-exit \
++ /usr/sbin/libra-zram-start /usr/local/bin/libra-performance-tune
+ systemctl enable libra-radio.service libra-usb.service libra-usb-dhcp.service libra-drm.service \
+- libra-ssh-keys.service serial-getty@ttyGS0.service
++ libra-ssh-keys.service serial-getty@ttyGS0.service libra-zram.service
+ mkdir -p /etc/libra
+ printf 'Debian trixie arm64; Xfce X11; Adreno 418 OpenGL; Wayland EGL/GBM; userdata F2FS\n' > /etc/libra/image-release
+ cat > /etc/resolv.conf <<'EOF'
+diff --git a/tools/libra/debian/usr/sbin/libra-zram-start b/tools/libra/debian/usr/sbin/libra-zram-start
+new file mode 100755
+--- /dev/null
++++ b/tools/libra/debian/usr/sbin/libra-zram-start
+@@ -0,0 +1,20 @@
++#!/bin/sh
++# SPDX-License-Identifier: GPL-2.0-only
++# Configure zram0 as compressed swap sized to half of RAM.
++set -eu
++[ "$(id -u)" = 0 ]
++if [ ! -e /sys/block/zram0/disksize ]; then
++	modprobe zram || exit 0
++fi
++# Already configured by an earlier run; keep the existing swap device.
++if [ "$(cat /sys/block/zram0/disksize 2>/dev/null || echo 0)" != 0 ]; then
++	exit 0
++fi
++mem_kb=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)
++size_mb=$((mem_kb / 2048))
++[ "$size_mb" -ge 256 ] || size_mb=256
++[ "$size_mb" -le 1536 ] || size_mb=1536
++echo lz4 > /sys/block/zram0/comp_algorithm 2>/dev/null || true
++echo "${size_mb}M" > /sys/block/zram0/disksize
++mkswap /dev/zram0 >/dev/null
++swapon -p 100 /dev/zram0
+diff --git a/tools/libra/debian/etc/systemd/system/libra-zram.service b/tools/libra/debian/etc/systemd/system/libra-zram.service
+new file mode 100644
+--- /dev/null
++++ b/tools/libra/debian/etc/systemd/system/libra-zram.service
+@@ -0,0 +1,12 @@
++[Unit]
++Description=Libra compressed RAM swap (zram0)
++After=local-fs.target
++Before=graphical.target
++
++[Service]
++Type=oneshot
++RemainAfterExit=yes
++ExecStart=/usr/sbin/libra-zram-start
++
++[Install]
++WantedBy=multi-user.target
+diff --git a/tools/libra/debian/etc/sysctl.d/61-libra-zram.conf b/tools/libra/debian/etc/sysctl.d/61-libra-zram.conf
+new file mode 100644
+--- /dev/null
++++ b/tools/libra/debian/etc/sysctl.d/61-libra-zram.conf
+@@ -0,0 +1,4 @@
++# Prefer cheap compressed-RAM swap over dropping page cache.
++vm.swappiness = 100
++# Random zram reads do not benefit from large readahead clusters.
++vm.page-cluster = 0
+diff --git a/tools/libra/debian/usr/local/bin/libra-performance-tune b/tools/libra/debian/usr/local/bin/libra-performance-tune
+new file mode 100755
+--- /dev/null
++++ b/tools/libra/debian/usr/local/bin/libra-performance-tune
+@@ -0,0 +1,19 @@
++#!/bin/sh
++# SPDX-License-Identifier: GPL-2.0-only
++# Apply lightweight runtime tuning on an already-booted kernel (no rebuild).
++set -eu
++if [ "$(id -u)" != 0 ]; then
++	echo "Run as root: sudo $0" >&2
++	exit 1
++fi
++for policy in /sys/devices/system/cpu/cpufreq/policy*; do
++	limit="$policy/schedutil/rate_limit_us"
++	[ -w "$limit" ] || continue
++	echo 1000 > "$limit"
++	printf 'schedutil rate_limit_us=1000: %s\n' "${policy##*/}"
++done
++# Only relevant once the zram service is active; harmless otherwise.
++if [ -w /proc/sys/vm/swappiness ]; then
++	echo 100 > /proc/sys/vm/swappiness
++fi
++echo 'Runtime tuning applied.'

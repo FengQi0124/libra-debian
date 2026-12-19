@@ -1,0 +1,147 @@
+name: Build Libra Debian images
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_sha:
+        description: Upstream linux-libra commit to build
+        required: false
+        default: 6143355eb16af34fef32bcb0dbbb7ce17d5c7ed7
+      oem_url:
+        description: OEM fastboot ROM tgz URL (optional override)
+        required: false
+        default: https://firmware.center/firmware/Xiaomi/Mi4c%20%28libra%29/Stock/Developer/libra_images_6.1.7_20151221.0000.11_5.1_cn_b09dac70a0.tgz
+  push:
+    paths:
+      - '.github/workflows/build.yml'
+      - 'patches/**'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    env:
+      JOBS: "4"
+    steps:
+      - name: Checkout build recipe
+        uses: actions/checkout@v4
+
+      - name: Prepare workspace on large /mnt disk
+        run: |
+          set -eux
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift || true
+          sudo mkdir -p /mnt/libra-ws
+          sudo chown -R "$(id -un):$(id -gn)" /mnt/libra-ws
+          mkdir -p /mnt/libra-ws/build /mnt/libra-ws/rootfs
+          echo "W=/mnt/libra-ws" >> "$GITHUB_ENV"
+          df -h /mnt
+
+      - name: Install build dependencies
+        run: |
+          set -eux
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential bc bison flex libssl-dev libelf-dev libncurses-dev \
+            cpio kmod xz-utils zstd file patch rsync \
+            gcc-aarch64-linux-gnu g++-aarch64-linux-gnu pkg-config \
+            python3 python3-venv python3-pip \
+            debootstrap qemu-user-static binfmt-support \
+            f2fs-tools android-sdk-libsparse-utils e2fsprogs gnupg ca-certificates
+          sudo update-binfmts --enable qemu-aarch64 || true
+          ls -l /proc/sys/fs/binfmt_misc/ || true
+          cat /proc/sys/fs/binfmt_misc/qemu-aarch64 || true
+
+      - name: Fetch upstream kernel source and apply optimization patches
+        run: |
+          set -eux
+          cd "$W"
+          curl -fL --retry 5 --retry-delay 5 -o linux.tar.gz \
+            "https://codeload.github.com/dys0re/linux-libra/tar.gz/${{ inputs.kernel_sha || '6143355eb16af34fef32bcb0dbbb7ce17d5c7ed7' }}"
+          mkdir -p linux
+          tar -xzf linux.tar.gz -C linux --strip-components=1
+          rm -f linux.tar.gz
+          cp -a linux/tools/libra/scripts linux/tools/libra/cfg linux/tools/libra/patches .
+          cd linux
+          for p in "$GITHUB_WORKSPACE"/patches/*.patch; do
+            echo "== applying $p"
+            patch -p1 --forward --batch < "$p"
+          done
+          chmod 755 tools/libra/debian/usr/sbin/libra-zram-start \
+            tools/libra/debian/usr/local/bin/libra-performance-tune \
+            tools/libra/debian/usr/sbin/libra-finalize-rootfs
+
+      - name: Switch Debian mirror to deb.debian.org
+        run: |
+          set -eux
+          cd "$W"
+          grep -rl 'mirrors.tuna.tsinghua.edu.cn' scripts | xargs -r sed -i \
+            's#https://mirrors.tuna.tsinghua.edu.cn/debian#https://deb.debian.org/debian#g'
+          grep -rn 'deb.debian.org' scripts
+
+      - name: Download OEM MIUI 6.1.7 package and extract build inputs
+        run: |
+          set -eux
+          cd "$W"
+          mkdir -p oem
+          primary="${{ inputs.oem_url || 'https://firmware.center/firmware/Xiaomi/Mi4c%20%28libra%29/Stock/Developer/libra_images_6.1.7_20151221.0000.11_5.1_cn_b09dac70a0.tgz' }}"
+          fallback='http://bigota.d.miui.com/6.1.7/libra_images_6.1.7_20151221.0000.11_5.1_cn_b09dac70a0.tgz'
+          curl -fL --retry 3 --retry-delay 5 --connect-timeout 30 -o oem/libra.tgz "$primary" \
+            || curl -fL --retry 3 --retry-delay 5 --connect-timeout 30 -o oem/libra.tgz "$fallback"
+          ls -l oem/libra.tgz
+          tar -xzf oem/libra.tgz -C oem --wildcards \
+            '*/images/boot.img' '*/images/system.img' '*/images/NON-HLOS.bin' '*/images/BTFM.bin'
+          rm -f oem/libra.tgz
+          mkdir -p libra_images_6.1.7_20151221.0000.11_5.1_cn/images
+          find oem -type f -path '*/images/*' -exec mv -f {} libra_images_6.1.7_20151221.0000.11_5.1_cn/images/ \;
+          ls -l libra_images_6.1.7_20151221.0000.11_5.1_cn/images/
+
+      - name: Build kernel, modules and DTB
+        run: |
+          set -eux
+          cd "$W"
+          JOBS=4 sh scripts/build-libra.sh
+
+      - name: Build Debian arm64 Xfce rootfs in F2FS image
+        run: |
+          set -eux
+          cd "$W"
+          JOBS=4 sh scripts/build-debian-rootfs.sh
+
+      - name: Pack boot and sparse userdata images
+        run: |
+          set -eux
+          cd "$W"
+          sh scripts/build-debian-boot.sh
+          ls -lh build/boot-libra-alpine-drm.img build/rootfs-libra-debian.img
+          cat build/debian-SHA256SUMS
+
+      - name: Upload boot image
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-libra-alpine-drm
+          path: /mnt/libra-ws/build/boot-libra-alpine-drm.img
+          if-no-files-found: error
+          compression-level: 1
+
+      - name: Upload rootfs image
+        uses: actions/upload-artifact@v4
+        with:
+          name: rootfs-libra-debian
+          path: /mnt/libra-ws/build/rootfs-libra-debian.img
+          if-no-files-found: error
+
+      - name: Upload build metadata
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-meta
+          path: |
+            /mnt/libra-ws/build/libra/.config
+            /mnt/libra-ws/build/debian-SHA256SUMS
+            /mnt/libra-ws/build/debian-package-manifest.tsv
+          if-no-files-found: ignore

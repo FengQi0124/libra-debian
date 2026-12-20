@@ -53,6 +53,7 @@ jobs:
             build-essential bc bison flex libssl-dev libelf-dev libncurses-dev \
             cpio kmod xz-utils zstd file patch rsync \
             gcc-aarch64-linux-gnu g++-aarch64-linux-gnu pkg-config \
+            gcc-14-aarch64-linux-gnu g++-14-aarch64-linux-gnu \
             python3 python3-venv python3-pip \
             debootstrap qemu-user-static binfmt-support \
             f2fs-tools android-sdk-libsparse-utils e2fsprogs gnupg ca-certificates \
@@ -133,6 +134,12 @@ jobs:
         run: |
           set -eux
           cd "$W"
+          BIN="$RUNNER_TEMP/gcc14-bin"
+          mkdir -p "$BIN"
+          ln -sf /usr/bin/aarch64-linux-gnu-gcc-14 "$BIN/aarch64-linux-gnu-gcc"
+          ln -sf /usr/bin/aarch64-linux-gnu-g++-14 "$BIN/aarch64-linux-gnu-g++"
+          export PATH="$BIN:$PATH"
+          aarch64-linux-gnu-g++ --version
           JOBS=4 sh scripts/build-debian-rootfs.sh
 
       - name: Pack boot and sparse userdata images

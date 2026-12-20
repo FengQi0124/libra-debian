@@ -140,6 +140,10 @@ jobs:
           ln -sf /usr/bin/aarch64-linux-gnu-g++-14 "$BIN/aarch64-linux-gnu-g++"
           export PATH="$BIN:$PATH"
           aarch64-linux-gnu-g++ --version
+          FIXED_DIR="$(aarch64-linux-gnu-g++-14 -print-file-name=include-fixed)"
+          ls -la "$FIXED_DIR" || true
+          sudo rm -f "$FIXED_DIR/pthread.h"
+          ls -la "$FIXED_DIR" || true
           JOBS=4 sh scripts/build-debian-rootfs.sh
 
       - name: Pack boot and sparse userdata images

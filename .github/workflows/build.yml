@@ -106,6 +106,20 @@ jobs:
           cd "$W"
           JOBS=4 sh scripts/build-libra.sh
 
+      - name: Build libra-kmsg helper
+        run: |
+          set -eux
+          cd "$W"
+          make -s -C "$W/linux" O="$W/build/libra" ARCH=arm64 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            INSTALL_HDR_PATH="$W/build/libra-userspace-headers" headers_install
+          aarch64-linux-gnu-gcc -Os -Wall -Wextra -Werror \
+            -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
+            -nostdlib -static -I "$W/linux/tools/include/nolibc" \
+            -isystem "$W/build/libra-userspace-headers/include" -include nolibc.h \
+            "$W/scripts/libra-kmsg.c" -o "$W/build/libra-kmsg"
+          ls -l "$W/build/libra-kmsg"
+
       - name: Build Debian arm64 Xfce rootfs in F2FS image
         run: |
           set -eux

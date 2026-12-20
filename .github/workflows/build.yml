@@ -21,14 +21,8 @@ permissions:
 
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: [upstream, patched]
     runs-on: ubuntu-24.04
     timeout-minutes: 330
-    env:
-      JOBS: "4"
     steps:
       - name: Checkout build recipe
         uses: actions/checkout@v4
@@ -41,8 +35,11 @@ jobs:
             /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift || true
           sudo mkdir -p /mnt/libra-ws
           sudo chown -R "$(id -un):$(id -gn)" /mnt/libra-ws
-          mkdir -p /mnt/libra-ws/build /mnt/libra-ws/rootfs
+          mkdir -p /mnt/libra-ws/build /mnt/libra-ws/rootfs /mnt/libra-ws/oem
           echo "W=/mnt/libra-ws" >> "$GITHUB_ENV"
+          # Use every core the free public runner offers (4 vCPU) for all builds.
+          echo "JOBS=$(nproc)" >> "$GITHUB_ENV"
+          nproc
           df -h /mnt
 
       - name: Install build dependencies
@@ -62,28 +59,50 @@ jobs:
           ls -l /proc/sys/fs/binfmt_misc/ || true
           cat /proc/sys/fs/binfmt_misc/qemu-aarch64 || true
 
-      - name: Fetch upstream kernel source and apply optimization patches
+      - name: Fetch sources in parallel (kernel + OEM)
         run: |
           set -eux
           cd "$W"
-          curl -fL --retry 5 --retry-delay 5 -o linux.tar.gz \
-            "https://codeload.github.com/dys0re/linux-libra/tar.gz/${{ inputs.kernel_sha || '6143355eb16af34fef32bcb0dbbb7ce17d5c7ed7' }}"
+          # Kernel source and the OEM ROM are independent downloads; fetch them
+          # concurrently so the slow ROM transfer overlaps the kernel fetch.
+          (
+            curl -fL --retry 5 --retry-delay 5 -o linux.tar.gz \
+              "https://codeload.github.com/dys0re/linux-libra/tar.gz/${{ inputs.kernel_sha || '6143355eb16af34fef32bcb0dbbb7ce17d5c7ed7' }}"
+          ) &
+          kernel_pid=$!
+          (
+            primary="${{ inputs.oem_url || 'https://firmware.center/firmware/Xiaomi/Mi4c%20%28libra%29/Stock/Developer/libra_images_6.1.7_20151221.0000.11_5.1_cn_b09dac70a0.tgz' }}"
+            fallback='http://bigota.d.miui.com/6.1.7/libra_images_6.1.7_20151221.0000.11_5.1_cn_b09dac70a0.tgz'
+            mkdir -p oem
+            curl -fL --retry 3 --retry-delay 5 --connect-timeout 30 -o oem/libra.tgz "$primary" \
+              || curl -fL --retry 3 --retry-delay 5 --connect-timeout 30 -o oem/libra.tgz "$fallback"
+          ) &
+          oem_pid=$!
+          wait "$kernel_pid"
+          wait "$oem_pid"
+          ls -l linux.tar.gz oem/libra.tgz
+
           mkdir -p linux
           tar -xzf linux.tar.gz -C linux --strip-components=1
           rm -f linux.tar.gz
           cp -a linux/tools/libra/scripts linux/tools/libra/cfg linux/tools/libra/patches .
           cd linux
-          if [ "${{ matrix.variant }}" = "patched" ]; then
-            for p in "$GITHUB_WORKSPACE"/patches/*.patch; do
-              echo "== applying $p"
-              patch -p1 --forward --batch < "$p"
-            done
-            chmod 755 tools/libra/debian/usr/sbin/libra-zram-start \
-              tools/libra/debian/usr/local/bin/libra-performance-tune \
-              tools/libra/debian/usr/sbin/libra-finalize-rootfs
-          else
-            echo "== upstream variant: building pristine upstream source (no local patches)"
-          fi
+          # Apply the local optimization patches (single patched track).
+          for p in "$GITHUB_WORKSPACE"/patches/*.patch; do
+            echo "== applying $p"
+            patch -p1 --forward --batch < "$p"
+          done
+          chmod 755 tools/libra/debian/usr/sbin/libra-zram-start \
+            tools/libra/debian/usr/local/bin/libra-performance-tune \
+            tools/libra/debian/usr/sbin/libra-finalize-rootfs
+          cd "$W"
+
+          tar -xzf oem/libra.tgz -C oem --wildcards \
+            '*/images/boot.img' '*/images/system.img' '*/images/NON-HLOS.bin' '*/images/BTFM.bin'
+          rm -f oem/libra.tgz
+          mkdir -p libra_images_6.1.7_20151221.0000.11_5.1_cn/images
+          find oem -type f -path '*/images/*' -exec mv -f {} libra_images_6.1.7_20151221.0000.11_5.1_cn/images/ \;
+          ls -l libra_images_6.1.7_20151221.0000.11_5.1_cn/images/
 
       - name: Switch Debian mirror to deb.debian.org
         run: |
@@ -93,28 +112,11 @@ jobs:
             's#https://mirrors.tuna.tsinghua.edu.cn/debian#https://deb.debian.org/debian#g'
           grep -rn 'deb.debian.org' scripts
 
-      - name: Download OEM MIUI 6.1.7 package and extract build inputs
-        run: |
-          set -eux
-          cd "$W"
-          mkdir -p oem
-          primary="${{ inputs.oem_url || 'https://firmware.center/firmware/Xiaomi/Mi4c%20%28libra%29/Stock/Developer/libra_images_6.1.7_20151221.0000.11_5.1_cn_b09dac70a0.tgz' }}"
-          fallback='http://bigota.d.miui.com/6.1.7/libra_images_6.1.7_20151221.0000.11_5.1_cn_b09dac70a0.tgz'
-          curl -fL --retry 3 --retry-delay 5 --connect-timeout 30 -o oem/libra.tgz "$primary" \
-            || curl -fL --retry 3 --retry-delay 5 --connect-timeout 30 -o oem/libra.tgz "$fallback"
-          ls -l oem/libra.tgz
-          tar -xzf oem/libra.tgz -C oem --wildcards \
-            '*/images/boot.img' '*/images/system.img' '*/images/NON-HLOS.bin' '*/images/BTFM.bin'
-          rm -f oem/libra.tgz
-          mkdir -p libra_images_6.1.7_20151221.0000.11_5.1_cn/images
-          find oem -type f -path '*/images/*' -exec mv -f {} libra_images_6.1.7_20151221.0000.11_5.1_cn/images/ \;
-          ls -l libra_images_6.1.7_20151221.0000.11_5.1_cn/images/
-
       - name: Build kernel, modules and DTB
         run: |
           set -eux
           cd "$W"
-          JOBS=4 sh scripts/build-libra.sh
+          sh scripts/build-libra.sh
 
       - name: Build libra-kmsg helper
         run: |
@@ -140,11 +142,26 @@ jobs:
           ln -sf /usr/bin/aarch64-linux-gnu-g++-14 "$BIN/aarch64-linux-gnu-g++"
           export PATH="$BIN:$PATH"
           aarch64-linux-gnu-g++ --version
-          FIXED_DIR="$(aarch64-linux-gnu-g++-14 -print-file-name=include-fixed)"
+          # glibc 2.41 changed pthread_cond_t's initializer layout. The GCC 14
+          # cross compiler ships a fixincludes-mangled pthread.h whose struct
+          # no longer matches Debian 13's libstdc++, causing std_mutex.h to fail
+          # with "cannot convert brace-enclosed initializer list to unsigned int".
+          # Resolve the real include-fixed dir via -print-file-name=include
+          # (returns an absolute path) and drop the stale pthread.h so the
+          # correct sysroot header from Debian is used instead.
+          GCC_INC="$(aarch64-linux-gnu-g++-14 -print-file-name=include)"
+          FIXED_DIR="$(dirname "$GCC_INC")/include-fixed"
+          echo "GCC_INC=$GCC_INC"
+          echo "FIXED_DIR=$FIXED_DIR"
           ls -la "$FIXED_DIR" || true
-          sudo rm -f "$FIXED_DIR/pthread.h"
+          if [ -f "$FIXED_DIR/pthread.h" ]; then
+            sudo rm -f "$FIXED_DIR/pthread.h"
+            echo "Removed stale $FIXED_DIR/pthread.h"
+          else
+            echo "No stale pthread.h present; nothing to remove."
+          fi
           ls -la "$FIXED_DIR" || true
-          JOBS=4 sh scripts/build-debian-rootfs.sh
+          sh scripts/build-debian-rootfs.sh
 
       - name: Pack boot and sparse userdata images
         run: |
@@ -157,7 +174,7 @@ jobs:
       - name: Upload boot image
         uses: actions/upload-artifact@v4
         with:
-          name: boot-libra-alpine-drm-${{ matrix.variant }}
+          name: boot-libra-alpine-drm
           path: /mnt/libra-ws/build/boot-libra-alpine-drm.img
           if-no-files-found: error
           compression-level: 1
@@ -165,7 +182,7 @@ jobs:
       - name: Upload rootfs image
         uses: actions/upload-artifact@v4
         with:
-          name: rootfs-libra-debian-${{ matrix.variant }}
+          name: rootfs-libra-debian
           path: /mnt/libra-ws/build/rootfs-libra-debian.img
           if-no-files-found: error
 
@@ -173,7 +190,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: build-meta-${{ matrix.variant }}
+          name: build-meta
           path: |
             /mnt/libra-ws/build/libra/.config
             /mnt/libra-ws/build/debian-SHA256SUMS

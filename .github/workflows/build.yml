@@ -142,25 +142,29 @@ jobs:
           ln -sf /usr/bin/aarch64-linux-gnu-g++-14 "$BIN/aarch64-linux-gnu-g++"
           export PATH="$BIN:$PATH"
           aarch64-linux-gnu-g++ --version
-          # glibc 2.41 changed pthread_cond_t's initializer layout. The GCC 14
-          # cross compiler ships a fixincludes-mangled pthread.h whose struct
-          # no longer matches Debian 13's libstdc++, causing std_mutex.h to fail
-          # with "cannot convert brace-enclosed initializer list to unsigned int".
-          # Resolve the real include-fixed dir via -print-file-name=include
-          # (returns an absolute path) and drop the stale pthread.h so the
-          # correct sysroot header from Debian is used instead.
-          GCC_INC="$(aarch64-linux-gnu-g++-14 -print-file-name=include)"
-          FIXED_DIR="$(dirname "$GCC_INC")/include-fixed"
-          echo "GCC_INC=$GCC_INC"
-          echo "FIXED_DIR=$FIXED_DIR"
-          ls -la "$FIXED_DIR" || true
-          if [ -f "$FIXED_DIR/pthread.h" ]; then
-            sudo rm -f "$FIXED_DIR/pthread.h"
-            echo "Removed stale $FIXED_DIR/pthread.h"
-          else
-            echo "No stale pthread.h present; nothing to remove."
-          fi
-          ls -la "$FIXED_DIR" || true
+          # Root cause of std_mutex.h:206 "cannot convert brace-enclosed
+          # initializer list to unsigned int": build-libra-mesa.py's cpp_args
+          # only added -isystem <rootfs>/usr/include/aarch64-linux-gnu, so
+          # arch-independent C headers (pthread.h, time.h, ...) were pulled
+          # from the HOST cross compiler's /usr/aarch64-linux-gnu/include
+          # (glibc 2.39) instead of the Debian 13 sysroot (glibc 2.41). The
+          # older PTHREAD_COND_INITIALIZER then mismatches libstdc++ 14.
+          # Fix: force the sysroot's /usr/include first for C, and
+          # -nostdinc++ so C++ headers come only from the Debian sysroot.
+          python3 - <<'PY'
+          p = 'scripts/build-libra-mesa.py'
+          s = open(p).read()
+          o1 = "              '-isystem', str(root / 'usr/include/aarch64-linux-gnu'),\n              '-include', str(root / 'usr/include/limits.h')]"
+          n1 = "              '-isystem', str(root / 'usr/include'),\n              '-isystem', str(root / 'usr/include/aarch64-linux-gnu'),\n              '-include', str(root / 'usr/include/limits.h')]"
+          o2 = "    cpp = common + ['-isystem', str(root / f'usr/include/c++/{version}'),"
+          n2 = "    cpp = common + ['-nostdinc++', '-isystem', str(root / f'usr/include/c++/{version}'),"
+          assert s.count(o1) == 1, f'common anchor count={s.count(o1)}'
+          assert s.count(o2) == 1, f'cpp anchor count={s.count(o2)}'
+          s = s.replace(o1, n1).replace(o2, n2)
+          open(p, 'w').write(s)
+          print('patched build-libra-mesa.py: sysroot /usr/include first + -nostdinc++')
+          PY
+          grep -n -A6 'common = ' scripts/build-libra-mesa.py | head -8
           sh scripts/build-debian-rootfs.sh
 
       - name: Pack boot and sparse userdata images

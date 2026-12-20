@@ -21,6 +21,10 @@ permissions:
 
 jobs:
   build:
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [upstream, patched]
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     env:
@@ -51,7 +55,8 @@ jobs:
             gcc-aarch64-linux-gnu g++-aarch64-linux-gnu pkg-config \
             python3 python3-venv python3-pip \
             debootstrap qemu-user-static binfmt-support \
-            f2fs-tools android-sdk-libsparse-utils e2fsprogs gnupg ca-certificates
+            f2fs-tools android-sdk-libsparse-utils e2fsprogs gnupg ca-certificates \
+            libwayland-bin
           sudo update-binfmts --enable qemu-aarch64 || true
           ls -l /proc/sys/fs/binfmt_misc/ || true
           cat /proc/sys/fs/binfmt_misc/qemu-aarch64 || true
@@ -67,13 +72,17 @@ jobs:
           rm -f linux.tar.gz
           cp -a linux/tools/libra/scripts linux/tools/libra/cfg linux/tools/libra/patches .
           cd linux
-          for p in "$GITHUB_WORKSPACE"/patches/*.patch; do
-            echo "== applying $p"
-            patch -p1 --forward --batch < "$p"
-          done
-          chmod 755 tools/libra/debian/usr/sbin/libra-zram-start \
-            tools/libra/debian/usr/local/bin/libra-performance-tune \
-            tools/libra/debian/usr/sbin/libra-finalize-rootfs
+          if [ "${{ matrix.variant }}" = "patched" ]; then
+            for p in "$GITHUB_WORKSPACE"/patches/*.patch; do
+              echo "== applying $p"
+              patch -p1 --forward --batch < "$p"
+            done
+            chmod 755 tools/libra/debian/usr/sbin/libra-zram-start \
+              tools/libra/debian/usr/local/bin/libra-performance-tune \
+              tools/libra/debian/usr/sbin/libra-finalize-rootfs
+          else
+            echo "== upstream variant: building pristine upstream source (no local patches)"
+          fi
 
       - name: Switch Debian mirror to deb.debian.org
         run: |
@@ -137,7 +146,7 @@ jobs:
       - name: Upload boot image
         uses: actions/upload-artifact@v4
         with:
-          name: boot-libra-alpine-drm
+          name: boot-libra-alpine-drm-${{ matrix.variant }}
           path: /mnt/libra-ws/build/boot-libra-alpine-drm.img
           if-no-files-found: error
           compression-level: 1
@@ -145,7 +154,7 @@ jobs:
       - name: Upload rootfs image
         uses: actions/upload-artifact@v4
         with:
-          name: rootfs-libra-debian
+          name: rootfs-libra-debian-${{ matrix.variant }}
           path: /mnt/libra-ws/build/rootfs-libra-debian.img
           if-no-files-found: error
 
@@ -153,7 +162,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: build-meta
+          name: build-meta-${{ matrix.variant }}
           path: |
             /mnt/libra-ws/build/libra/.config
             /mnt/libra-ws/build/debian-SHA256SUMS

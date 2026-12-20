@@ -1,69 +1,49 @@
 # libra-debian
 
-Cloud build recipe for Xiaomi Mi 4C (MSM8992 / libra) Debian 13 + Xfce images
-with performance optimizations applied on top of
-`dys0re/linux-libra` branch `bringup/libra-adreno418`.
+小米 4C（MSM8992 / libra）的 Debian 13 + Xfce 系统镜像，基于 dys0re/linux-libra 的 `bringup/libra-adreno418` 分支构建，附带性能优化补丁。
 
-The GitHub Actions workflow in `.github/workflows/build.yml`:
+## 最新构建
 
-1. downloads the upstream kernel source at a pinned commit,
-2. applies the optimization patches in `patches/`,
-3. downloads the OEM MIUI 6.1.7 fastboot ROM to obtain `boot.img`,
-   `system.img`, `NON-HLOS.bin` and `BTFM.bin`,
-4. builds the kernel, modules and DTB (`tools/libra/scripts/build-libra.sh`),
-5. builds the Debian trixie arm64 Xfce rootfs and the Adreno 418 Mesa driver
-   inside a 4 GiB F2FS image (`tools/libra/scripts/build-debian-rootfs.sh`),
-6. packs `boot-libra-alpine-drm.img` and `rootfs-libra-debian.img`
-   (`tools/libra/scripts/build-debian-boot.sh`),
-7. uploads both images as workflow artifacts.
+- 构建时间：2026-12-20 18:24:15（UTC+8）
+- 构建状态：成功
+- 构建记录：https://github.com/FengQi0124/libra-debian/actions/runs/50609736777
 
-## Optimization patches
+## 下载
 
-- `01-thermal-70c-idle-poll.patch`: passive CPU throttling starts at 70 C
-  instead of 60 C (10 C hysteresis, 115 C critical unchanged); idle thermal
-  polling 250 ms -> 1000 ms; passive polling stays at 250 ms.
-- `02-gpu-full-opp-plan.patch`: full MSM8992 OEM Adreno 418 OPP plan
-  (27/180/300/367/450/490/600 MHz) instead of 180/300 MHz only.
-- `03-cpufreq-50mv-fast-response.patch`: default to the handset-validated
-  uniform -50 mV CPU offset (instead of the untested split -100 mV profile)
-  and set `transition_delay_us = 1000` so schedutil reacts in 1 ms instead
-  of 4.5 ms.
-- `04-config-sched-preempt-zram.patch`: `CONFIG_SCHED_MC=y`,
-  `CONFIG_SCHED_AUTOGROUP=y`, `CONFIG_PREEMPT=y`, `CONFIG_SWAP=y`,
-  `CONFIG_ZRAM=y`, LZ4 zram backend/default.
-- `05-rootfs-zram-tune.patch`: `libra-zram.service` (zram0 sized to half of
-  RAM, LZ4, swap priority 100), `vm.swappiness=100`, `vm.page-cluster=0`,
-  installs `libra-performance-tune` runtime helper, enables the service in
-  `libra-finalize-rootfs`.
+从 Releases 页面下载两个镜像：
 
-Note: `CONFIG_PREEMPT=y` changes the module vermagic. The new boot image
-must be paired with the matching modules installed by the rebuilt rootfs
-image; do not mix the new boot image with an older rootfs.
+- `boot-libra-alpine-drm.img`（约 13 MB）：内核 + initrd + Mesa/DRM 驱动
+- `rootfs-libra-debian.img`（约 2 GB）：Debian 13 + Xfce 完整系统，4 GiB F2FS 镜像
 
-## Flashing (after downloading both artifacts)
+下载得到的是 zip 压缩包，解压后得到上述 `.img` 文件。
 
-Phone in lk2nd fastboot mode, both files in the current directory:
+## 已知限制
+
+- 音频无法驱动
+- 传感器无法驱动
+
+## 刷机
+
+手机进入 lk2nd fastboot 模式，将两个 img 放在当前目录：
 
 ```
 fastboot flash userdata rootfs-libra-debian.img
 fastboot boot boot-libra-alpine-drm.img
 ```
 
-First `fastboot boot` only; it does not replace the installed boot
-partition. Once the system works, make it permanent with:
+首次仅用 `fastboot boot` 临时启动。确认系统正常后再永久固化：
 
 ```
 fastboot flash boot boot-libra-alpine-drm.img
 fastboot reboot
 ```
 
-`fastboot flash userdata` wipes userdata.
+## 注意事项
 
-Runtime tuning (optional, existing boots):
+- `fastboot flash userdata` 会清空 userdata，请先备份数据。
+- 本 boot 必须搭配本次的 rootfs：性能优化补丁启用了 `CONFIG_PREEMPT=y`，改变了模块 vermagic，不能与旧 rootfs 混用。
+- 恢复出厂 CPU 电压可加启动参数 `qcom_msm8992_cpufreq.voltage_offset_uv=0`。
 
-```
-sudo libra-performance-tune
-```
+## 校验
 
-Factory CPU voltages can be restored with the boot parameter
-`qcom_msm8992_cpufreq.voltage_offset_uv=0`.
+`debian-SHA256SUMS` 提供两个镜像的 SHA256 校验值，`debian-package-manifest.tsv` 为 rootfs 软件包清单。

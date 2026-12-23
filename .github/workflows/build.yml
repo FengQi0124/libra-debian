@@ -182,6 +182,7 @@ jobs:
           path: /mnt/libra-ws/build/boot-libra-alpine-drm.img
           if-no-files-found: error
           compression-level: 1
+          retention-days: 3
 
       - name: Upload rootfs image
         uses: actions/upload-artifact@v4
@@ -189,6 +190,7 @@ jobs:
           name: rootfs-libra-debian
           path: /mnt/libra-ws/build/rootfs-libra-debian.img
           if-no-files-found: error
+          retention-days: 3
 
       - name: Upload build metadata
         if: always()
@@ -200,3 +202,4 @@ jobs:
             /mnt/libra-ws/build/debian-SHA256SUMS
             /mnt/libra-ws/build/debian-package-manifest.tsv
           if-no-files-found: ignore
+          retention-days: 3

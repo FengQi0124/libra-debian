@@ -1,4 +1,4 @@
-name: Build Libra Debian images
+name: Build Libra Debian images (upstream, TWRP flashable)
 
 on:
   workflow_dispatch:
@@ -17,7 +17,7 @@ on:
       - 'patches/**'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -37,7 +37,6 @@ jobs:
           sudo chown -R "$(id -un):$(id -gn)" /mnt/libra-ws
           mkdir -p /mnt/libra-ws/build /mnt/libra-ws/rootfs /mnt/libra-ws/oem
           echo "W=/mnt/libra-ws" >> "$GITHUB_ENV"
-          # Use every core the free public runner offers (4 vCPU) for all builds.
           echo "JOBS=$(nproc)" >> "$GITHUB_ENV"
           nproc
           df -h /mnt
@@ -48,7 +47,7 @@ jobs:
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             build-essential bc bison flex libssl-dev libelf-dev libncurses-dev \
-            cpio kmod xz-utils zstd file patch rsync \
+            cpio kmod xz-utils zstd file patch rsync zip \
             gcc-aarch64-linux-gnu g++-aarch64-linux-gnu pkg-config \
             gcc-14-aarch64-linux-gnu g++-14-aarch64-linux-gnu \
             python3 python3-venv python3-pip \
@@ -56,15 +55,12 @@ jobs:
             f2fs-tools android-sdk-libsparse-utils e2fsprogs gnupg ca-certificates \
             libwayland-bin
           sudo update-binfmts --enable qemu-aarch64 || true
-          ls -l /proc/sys/fs/binfmt_misc/ || true
           cat /proc/sys/fs/binfmt_misc/qemu-aarch64 || true
 
       - name: Fetch sources in parallel (kernel + OEM)
         run: |
           set -eux
           cd "$W"
-          # Kernel source and the OEM ROM are independent downloads; fetch them
-          # concurrently so the slow ROM transfer overlaps the kernel fetch.
           (
             curl -fL --retry 5 --retry-delay 5 -o linux.tar.gz \
               "https://codeload.github.com/dys0re/linux-libra/tar.gz/${{ inputs.kernel_sha || '6143355eb16af34fef32bcb0dbbb7ce17d5c7ed7' }}"
@@ -86,17 +82,9 @@ jobs:
           tar -xzf linux.tar.gz -C linux --strip-components=1
           rm -f linux.tar.gz
           cp -a linux/tools/libra/scripts linux/tools/libra/cfg linux/tools/libra/patches .
-          cd linux
-          # Apply the local optimization patches (single patched track).
-          for p in "$GITHUB_WORKSPACE"/patches/*.patch; do
-            echo "== applying $p"
-            patch -p1 --forward --batch < "$p"
-          done
-          chmod 755 tools/libra/debian/usr/sbin/libra-zram-start \
-            tools/libra/debian/usr/local/bin/libra-performance-tune \
-            tools/libra/debian/usr/sbin/libra-finalize-rootfs
           cd "$W"
 
+          # Upstream stock build: no local optimization patches applied.
           tar -xzf oem/libra.tgz -C oem --wildcards \
             '*/images/boot.img' '*/images/system.img' '*/images/NON-HLOS.bin' '*/images/BTFM.bin'
           rm -f oem/libra.tgz
@@ -142,15 +130,7 @@ jobs:
           ln -sf /usr/bin/aarch64-linux-gnu-g++-14 "$BIN/aarch64-linux-gnu-g++"
           export PATH="$BIN:$PATH"
           aarch64-linux-gnu-g++ --version
-          # Root cause of std_mutex.h:206 "cannot convert brace-enclosed
-          # initializer list to unsigned int": build-libra-mesa.py's cpp_args
-          # only added -isystem <rootfs>/usr/include/aarch64-linux-gnu, so
-          # arch-independent C headers (pthread.h, time.h, ...) were pulled
-          # from the HOST cross compiler's /usr/aarch64-linux-gnu/include
-          # (glibc 2.39) instead of the Debian 13 sysroot (glibc 2.41). The
-          # older PTHREAD_COND_INITIALIZER then mismatches libstdc++ 14.
-          # Fix: force the sysroot's /usr/include first for C, and
-          # -nostdinc++ so C++ headers come only from the Debian sysroot.
+          # Use Debian 13 sysroot headers for Mesa (host cross headers are glibc 2.39).
           python3 - <<'PY'
           p = 'scripts/build-libra-mesa.py'
           s = open(p).read()
@@ -164,33 +144,77 @@ jobs:
           open(p, 'w').write(s)
           print('patched build-libra-mesa.py: sysroot /usr/include first + -nostdinc++')
           PY
-          grep -n -A6 'common = ' scripts/build-libra-mesa.py | head -8
           sh scripts/build-debian-rootfs.sh
 
-      - name: Pack boot and sparse userdata images
+      - name: Pack boot and raw F2FS images
         run: |
           set -eux
           cd "$W"
           sh scripts/build-debian-boot.sh
-          ls -lh build/boot-libra-alpine-drm.img build/rootfs-libra-debian.img
+          ls -lh build/boot-libra-alpine-drm.img build/debian-trixie-arm64.f2fs.img
           cat build/debian-SHA256SUMS
 
-      - name: Upload boot image
-        uses: actions/upload-artifact@v4
-        with:
-          name: boot-libra-alpine-drm
-          path: /mnt/libra-ws/build/boot-libra-alpine-drm.img
-          if-no-files-found: error
-          compression-level: 1
-          retention-days: 3
+      - name: Build TWRP flashable zip
+        run: |
+          set -eux
+          cd "$W"
+          PKG="$W/twrp-pkg"
+          rm -rf "$PKG" && mkdir -p "$PKG/META-INF/com/google/android"
+          cp build/boot-libra-alpine-drm.img "$PKG/boot.img"
+          # Store raw F2FS image gzip-compressed so the zip entry stays < 4 GiB (no ZIP64).
+          gzip -1 -c build/debian-trixie-arm64.f2fs.img > "$PKG/userdata.img.gz"
+          cat > "$PKG/META-INF/com/google/android/update-binary" <<'EOF'
+          #!/sbin/sh
+          OUTFD=/proc/self/fd/$2
+          ZIP="$3"
+          ui_print() { echo "ui_print $1" >> "$OUTFD"; echo "ui_print" >> "$OUTFD"; }
+          ui_print "==================================="
+          ui_print " libra Debian (upstream) TWRP flash"
+          ui_print "==================================="
+          case "$ZIP" in
+            /sideload/*) ;;
+            /sdcard/*|/storage/emulated/*|/data/media/*|/mnt/sdcard/*)
+              ui_print "ERROR: zip is on internal storage."
+              ui_print "Flashing userdata would erase this zip."
+              ui_print "Put it on external SD or use ADB Sideload."
+              exit 1 ;;
+          esac
+          ui_print "- Unmounting /data and /sdcard"
+          umount /data 2>/dev/null
+          umount /sdcard 2>/dev/null
+          umount /mnt/sdcard 2>/dev/null
+          ui_print "- Flashing boot"
+          unzip -p "$ZIP" boot.img > /dev/block/bootdevice/by-name/boot || { ui_print "ERROR: boot flash failed"; exit 1; }
+          ui_print "- Flashing userdata (4 GiB F2FS, please wait)"
+          unzip -p "$ZIP" userdata.img.gz | gzip -dc > /dev/block/bootdevice/by-name/userdata || { ui_print "ERROR: userdata flash failed"; exit 1; }
+          sync
+          ui_print "- Done. Reboot to Debian."
+          EOF
+          chmod 755 "$PKG/META-INF/com/google/android/update-binary"
+          head -3 "$PKG/META-INF/com/google/android/update-binary"
+          (cd "$PKG" && zip -0 -r "$W/libra-debian-upstream-twrp.zip" META-INF boot.img userdata.img.gz)
+          ls -lh "$W/libra-debian-upstream-twrp.zip"
+          cp build/debian-SHA256SUMS "$W/debian-SHA256SUMS"
+          cp build/debian-package-manifest.tsv "$W/debian-package-manifest.tsv"
 
-      - name: Upload rootfs image
-        uses: actions/upload-artifact@v4
-        with:
-          name: rootfs-libra-debian
-          path: /mnt/libra-ws/build/rootfs-libra-debian.img
-          if-no-files-found: error
-          retention-days: 3
+      - name: Publish TWRP zip to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eux
+          cd "$W"
+          TAG="twrp-upstream"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+          else
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" >/dev/null 2>&1 || true
+          fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --title "libra Debian upstream (TWRP flashable)" \
+            --notes "Upstream linux-libra build without local performance patches, packed as a TWRP flashable zip. Place the zip on an external SD card or use ADB Sideload (NOT internal storage). It flashes boot and userdata (4 GiB F2FS); userdata will be erased." \
+            --target main \
+            "$W/libra-debian-upstream-twrp.zip" "$W/debian-SHA256SUMS" "$W/debian-package-manifest.tsv"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,assets
 
       - name: Upload build metadata
         if: always()

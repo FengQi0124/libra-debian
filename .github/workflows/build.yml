@@ -111,7 +111,7 @@ jobs:
           s = open(cfg).read()
           assert 'CONFIG_TOUCHSCREEN_ATMEL_MXT' not in s
           s = s.replace('CONFIG_RMI4_F34=n',
-                        'CONFIG_RMI4_F34=n\nCONFIG_TOUCHSCREEN_ATMEL_MXT=y')
+                        'CONFIG_RMI4_F34=n\nCONFIG_INPUT_TOUCHSCREEN=y\nCONFIG_TOUCHSCREEN_ATMEL_MXT=y')
           assert 'CONFIG_TOUCHSCREEN_ATMEL_MXT=y' in s
           open(cfg, 'w').write(s)
           print('enabled CONFIG_TOUCHSCREEN_ATMEL_MXT=y')

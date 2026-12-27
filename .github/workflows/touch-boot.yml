@@ -46,7 +46,7 @@ jobs:
           s = open(cfg).read()
           assert 'CONFIG_TOUCHSCREEN_ATMEL_MXT' not in s
           s = s.replace('CONFIG_RMI4_F34=n',
-                        'CONFIG_RMI4_F34=n\nCONFIG_TOUCHSCREEN_ATMEL_MXT=y')
+                        'CONFIG_RMI4_F34=n\nCONFIG_INPUT_TOUCHSCREEN=y\nCONFIG_TOUCHSCREEN_ATMEL_MXT=y')
           assert 'CONFIG_TOUCHSCREEN_ATMEL_MXT=y' in s
           open(cfg, 'w').write(s)
           print('enabled CONFIG_TOUCHSCREEN_ATMEL_MXT=y')
@@ -81,7 +81,7 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           make -C linux O=build ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
             KCONFIG_ALLCONFIG=cfg/msm8992-libra.config allnoconfig
-          grep -E 'CONFIG_TOUCHSCREEN_ATMEL_MXT|CONFIG_MODULES' build/.config
+          grep -E 'CONFIG_INPUT_TOUCHSCREEN|CONFIG_TOUCHSCREEN_ATMEL_MXT|CONFIG_MODULES' build/.config
           make -C linux O=build ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
             -j"$JOBS" Image qcom/msm8992-xiaomi-libra.dtb
           ls -lh build/arch/arm64/boot/Image \

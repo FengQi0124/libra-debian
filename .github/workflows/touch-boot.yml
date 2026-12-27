@@ -80,7 +80,7 @@ jobs:
           set -eux
           cd "$GITHUB_WORKSPACE"
           make -C linux O=build ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
-            KCONFIG_ALLCONFIG=cfg/msm8992-libra.config allnoconfig
+            KCONFIG_ALLCONFIG="$GITHUB_WORKSPACE/cfg/msm8992-libra.config" allnoconfig
           grep -E 'CONFIG_INPUT_TOUCHSCREEN|CONFIG_TOUCHSCREEN_ATMEL_MXT|CONFIG_MODULES' build/.config
           make -C linux O=build ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
             -j"$JOBS" Image qcom/msm8992-xiaomi-libra.dtb

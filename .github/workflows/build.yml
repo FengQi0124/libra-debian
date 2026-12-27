@@ -100,6 +100,47 @@ jobs:
             's#https://mirrors.tuna.tsinghua.edu.cn/debian#https://deb.debian.org/debian#g'
           grep -rn 'deb.debian.org' scripts
 
+      - name: Enable Atmel maXTouch touchscreen (0x4a)
+        run: |
+          set -eux
+          cd "$W"
+          # Mi 4C panels may use Atmel mXT336t at I2C 0x4a instead of Synaptics 0x70.
+          # Factory DTB (MIUI 6.1.7) declares atmel_mxt_ts_336t@4a; upstream only shipped RMI4.
+          python3 - <<'PY'
+          cfg = 'cfg/msm8992-libra.config'
+          s = open(cfg).read()
+          assert 'CONFIG_TOUCHSCREEN_ATMEL_MXT' not in s
+          s = s.replace('CONFIG_RMI4_F34=n',
+                        'CONFIG_RMI4_F34=n\nCONFIG_TOUCHSCREEN_ATMEL_MXT=y')
+          assert 'CONFIG_TOUCHSCREEN_ATMEL_MXT=y' in s
+          open(cfg, 'w').write(s)
+          print('enabled CONFIG_TOUCHSCREEN_ATMEL_MXT=y')
+
+          dts = 'linux/arch/arm64/boot/dts/qcom/msm8992-xiaomi-libra.dts'
+          s = open(dts).read()
+          anchor = '\t\trmi4-f12@12 {\n\t\t\treg = <0x12>;\n\t\t\tsyna,sensor-type = <1>;\n\t\t};\n\t};\n};'
+          assert s.count(anchor) == 1, f'anchor count={s.count(anchor)}'
+          node = '''
+	/* Atmel mXT336t (Biel/Sharp panels) at 0x4a, aligned with factory x11 DTB. */
+	atmel_mxt_ts@4a {
+		compatible = "atmel,maxtouch";
+		reg = <0x4a>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <61 IRQ_TYPE_LEVEL_LOW>;
+		reset-gpios = <&tlmm 60 GPIO_ACTIVE_HIGH>;
+		vdda-supply = <&touch_vdd>;
+		vdd-supply = <&touch_vio>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&touch_default>;
+	};
+};'''
+          s = s.replace(anchor, anchor[:-2] + node)
+          open(dts, 'w').write(s)
+          print('added atmel_mxt_ts@4a node to &blsp1_i2c2')
+          PY
+          grep -n 'CONFIG_TOUCHSCREEN_ATMEL_MXT' cfg/msm8992-libra.config
+          tail -32 linux/arch/arm64/boot/dts/qcom/msm8992-xiaomi-libra.dts | head -20
+
       - name: Build kernel, modules and DTB
         run: |
           set -eux

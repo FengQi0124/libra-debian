@@ -79,12 +79,12 @@ jobs:
         run: |
           set -eux
           cd "$GITHUB_WORKSPACE"
-          make -C linux O=build ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+          make -C linux O="$GITHUB_WORKSPACE/build" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
             KCONFIG_ALLCONFIG="$GITHUB_WORKSPACE/cfg/msm8992-libra.config" allnoconfig
           grep -E 'CONFIG_INPUT_TOUCHSCREEN|CONFIG_TOUCHSCREEN_ATMEL_MXT|CONFIG_MODULES' build/.config
-          make -C linux O=build ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+          make -C linux O="$GITHUB_WORKSPACE/build" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
             -j"$JOBS" Image qcom/msm8992-xiaomi-libra.dtb
-          ls -lh linux/build/arch/arm64/boot/Image \
+          ls -lh build/arch/arm64/boot/Image \
             build/arch/arm64/boot/dts/qcom/msm8992-xiaomi-libra.dtb
 
       - name: Patch boot image and pack TWRP zip
@@ -93,8 +93,8 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           python3 boot/patch_boot.py \
             --base boot/base-debian-boot.img \
-            --kernel linux/build/arch/arm64/boot/Image \
-            --dtb linux/build/arch/arm64/boot/dts/qcom/msm8992-xiaomi-libra.dtb \
+            --kernel build/arch/arm64/boot/Image \
+            --dtb build/arch/arm64/boot/dts/qcom/msm8992-xiaomi-libra.dtb \
             --lk2nd boot/lk2nd-msm8992.img \
             --output libra-lk2nd-atmel.img \
             --zip libra-lk2nd-atmel-twrp.zip

@@ -1,0 +1,122 @@
+name: Fast boot-only build (Atmel touch driver)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/touch-boot.yml'
+      - 'boot/patch_boot.py'
+
+permissions:
+  contents: write
+
+jobs:
+  touch-boot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout build recipe
+        uses: actions/checkout@v4
+
+      - name: Install cross compiler
+        run: |
+          set -eux
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential bc bison flex libssl-dev libelf-dev libncurses-dev \
+            cpio kmod xz-utils zstd file zip python3 \
+            gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
+          echo "JOBS=$(nproc)" >> "$GITHUB_ENV"
+
+      - name: Fetch upstream kernel source
+        run: |
+          set -eux
+          curl -fL --retry 5 --retry-delay 5 -o linux.tar.gz \
+            https://codeload.github.com/dys0re/linux-libra/tar.gz/6143355eb16af34fef32bcb0dbbb7ce17d5c7ed7
+          mkdir -p linux
+          tar -xzf linux.tar.gz -C linux --strip-components=1
+          rm -f linux.tar.gz
+          cp -a linux/tools/libra/cfg cfg
+
+      - name: Enable Atmel maXTouch touchscreen (0x4a)
+        run: |
+          set -eux
+          python3 - <<'PY'
+          cfg = 'cfg/msm8992-libra.config'
+          s = open(cfg).read()
+          assert 'CONFIG_TOUCHSCREEN_ATMEL_MXT' not in s
+          s = s.replace('CONFIG_RMI4_F34=n',
+                        'CONFIG_RMI4_F34=n\nCONFIG_TOUCHSCREEN_ATMEL_MXT=y')
+          assert 'CONFIG_TOUCHSCREEN_ATMEL_MXT=y' in s
+          open(cfg, 'w').write(s)
+          print('enabled CONFIG_TOUCHSCREEN_ATMEL_MXT=y')
+
+          dts = 'linux/arch/arm64/boot/dts/qcom/msm8992-xiaomi-libra.dts'
+          s = open(dts).read()
+          anchor = '\t\trmi4-f12@12 {\n\t\t\treg = <0x12>;\n\t\t\tsyna,sensor-type = <1>;\n\t\t};\n\t};\n};'
+          assert s.count(anchor) == 1, f'anchor count={s.count(anchor)}'
+          node = (
+            '\n\t/* Atmel mXT336t (Biel/Sharp panels) at 0x4a, aligned with factory x11 DTB. */'
+            '\n\tatmel_mxt_ts@4a {'
+            '\n\t\tcompatible = "atmel,maxtouch";'
+            '\n\t\treg = <0x4a>;'
+            '\n\t\tinterrupt-parent = <&tlmm>;'
+            '\n\t\tinterrupts = <61 IRQ_TYPE_LEVEL_LOW>;'
+            '\n\t\treset-gpios = <&tlmm 60 GPIO_ACTIVE_HIGH>;'
+            '\n\t\tvdda-supply = <&touch_vdd>;'
+            '\n\t\tvdd-supply = <&touch_vio>;'
+            '\n\t\tpinctrl-names = "default";'
+            '\n\t\tpinctrl-0 = <&touch_default>;'
+            '\n\t};'
+            '\n};'
+          )
+          s = s.replace(anchor, anchor[:-2] + node)
+          open(dts, 'w').write(s)
+          print('added atmel_mxt_ts@4a node to &blsp1_i2c2')
+          PY
+
+      - name: Build kernel Image and DTB
+        run: |
+          set -eux
+          cd "$GITHUB_WORKSPACE"
+          make -C linux O=build ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+            KCONFIG_ALLCONFIG=cfg/msm8992-libra.config allnoconfig
+          grep -E 'CONFIG_TOUCHSCREEN_ATMEL_MXT|CONFIG_MODULES' build/.config
+          make -C linux O=build ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+            -j"$JOBS" Image qcom/msm8992-xiaomi-libra.dtb
+          ls -lh build/arch/arm64/boot/Image \
+            build/arch/arm64/boot/dts/qcom/msm8992-xiaomi-libra.dtb
+
+      - name: Patch boot image and pack TWRP zip
+        run: |
+          set -eux
+          cd "$GITHUB_WORKSPACE"
+          python3 boot/patch_boot.py \
+            --base boot/base-debian-boot.img \
+            --kernel build/arch/arm64/boot/Image \
+            --dtb build/arch/arm64/boot/dts/qcom/msm8992-xiaomi-libra.dtb \
+            --lk2nd boot/lk2nd-msm8992.img \
+            --output libra-lk2nd-atmel.img \
+            --zip libra-lk2nd-atmel-twrp.zip
+          sha256sum libra-lk2nd-atmel.img libra-lk2nd-atmel-twrp.zip
+
+      - name: Publish boot-only TWRP zip
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eux
+          cd "$GITHUB_WORKSPACE"
+          TAG="touch-atmel"
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag >/dev/null 2>&1 || true
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --title "libra Atmel touch boot (boot-only, fast)" \
+            --notes "Only replaces the boot partition (lk2nd @0 + kernel/DTB with Atmel mXT336t 0x4a support @512K). Flashes via TWRP in seconds; rootfs, userdata, WiFi and VNC settings are untouched. Use ADB Sideload or external SD (NOT internal storage)." \
+            --target main \
+            libra-lk2nd-atmel-twrp.zip
+
+      - name: Upload boot-only zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: libra-lk2nd-atmel
+          path: libra-lk2nd-atmel-twrp.zip
+          retention-days: 3

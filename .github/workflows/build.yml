@@ -204,9 +204,9 @@ jobs:
           cd "$W"
           # Merge lk2nd @0 + Debian boot @512K into a single boot.img so one zip
           # brings up the whole chain (stock LK -> lk2nd -> Debian) with no extra flash.
-          python3 - <<'PY'
-          import struct
-          lk2nd = open('boot/lk2nd-msm8992.img', 'rb').read()
+          python3 - "$GITHUB_WORKSPACE/boot/lk2nd-msm8992.img" <<'PY'
+          import struct, sys
+          lk2nd = open(sys.argv[1], 'rb').read()
           debian = open('build/boot-libra-alpine-drm.img', 'rb').read()
           OFFSET = 512 * 1024
           assert len(lk2nd) <= OFFSET and debian[:8] == b'ANDROID!'
@@ -235,7 +235,7 @@ jobs:
             /sdcard/*|/storage/emulated/*|/data/media/*|/mnt/sdcard/*)
               ui_print "ERROR: zip is on internal storage."
               ui_print "Flashing userdata would erase this zip."
-              ui_print "Put it on external SD or use ADB Sideload."
+              ui_print "Put it on a USB drive (OTG) or use ADB Sideload."
               exit 1 ;;
           esac
           ui_print "- Unmounting /data and /sdcard"

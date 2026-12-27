@@ -1,49 +1,31 @@
 # libra-debian
 
-小米 4C（MSM8992 / libra）的 Debian 13 + Xfce 系统镜像，基于 dys0re/linux-libra 的 `bringup/libra-adreno418` 分支构建，附带性能优化补丁。
-
-## 最新构建
-
-- 构建时间：2026-12-20 18:24:15（UTC+8）
-- 构建状态：成功
-- 构建记录：https://github.com/FengQi0124/libra-debian/actions/runs/50609736777
+小米 4C（MSM8992 / libra）的 Debian 13 + Xfce 系统镜像，基于 [dys0re/linux-libra](https://github.com/dys0re/linux-libra) 上游 `6143355` 构建，未打本地性能补丁。
 
 ## 下载
 
-从 Releases 页面下载两个镜像：
+从 Releases 下载唯一的卡刷包 `libra-debian-upstream-twrp.zip`。
 
-- `boot-libra-alpine-drm.img`（约 13 MB）：内核 + initrd + Mesa/DRM 驱动
-- `rootfs-libra-debian.img`（约 2 GB）：Debian 13 + Xfce 完整系统，4 GiB F2FS 镜像
+一个 zip 已包含完整启动链，无需再单独刷 lk2nd：
 
-下载得到的是 zip 压缩包，解压后得到上述 `.img` 文件。
-
-## 已知限制
-
-- 音频无法驱动
-- 传感器无法驱动
+- `boot.img`：`lk2nd` @0 + Debian 内核/initrd/DTB @512K
+- `userdata.img.gz`：4 GiB F2FS 的 Debian 13 + Xfce rootfs
 
 ## 刷机
 
-手机进入 lk2nd fastboot 模式，将两个 img 放在当前目录：
+1. 手机进 TWRP。
+2. 把 zip 放到**外置 SD 卡**，或用 **ADB Sideload**（不能放内部存储，否则刷 userdata 时会把 zip 一起擦掉）。
+3. 刷入该 zip，重启进 Debian。
 
-```
-fastboot flash userdata rootfs-libra-debian.img
-fastboot boot boot-libra-alpine-drm.img
-```
+启动链：原厂 LK → `lk2nd` → Debian boot.img → rootfs。
 
-首次仅用 `fastboot boot` 临时启动。确认系统正常后再永久固化：
+## 已知限制
 
-```
-fastboot flash boot boot-libra-alpine-drm.img
-fastboot reboot
-```
+- 音频、传感器、OTG 主机模式不可用
+- 触屏仅支持 Synaptics RMI4（0x70）；更换过 Atmel mXT336t（0x4a）外屏的机器触屏无反应
+- 可用 USB 串口（CDC ACM `ttyGS0`）访问 shell，或启动 x11vnc + noVNC 远程控制桌面
+- 联网用 NetworkManager（`nmtui`）
 
-## 注意事项
+## 注意
 
-- `fastboot flash userdata` 会清空 userdata，请先备份数据。
-- 本 boot 必须搭配本次的 rootfs：性能优化补丁启用了 `CONFIG_PREEMPT=y`，改变了模块 vermagic，不能与旧 rootfs 混用。
-- 恢复出厂 CPU 电压可加启动参数 `qcom_msm8992_cpufreq.voltage_offset_uv=0`。
-
-## 校验
-
-`debian-SHA256SUMS` 提供两个镜像的 SHA256 校验值，`debian-package-manifest.tsv` 为 rootfs 软件包清单。
+刷入会清空 userdata，请先备份。

@@ -14,7 +14,6 @@ on:
   push:
     paths:
       - '.github/workflows/build.yml'
-      - 'patches/**'
 
 permissions:
   contents: write
@@ -100,48 +99,6 @@ jobs:
             's#https://mirrors.tuna.tsinghua.edu.cn/debian#https://deb.debian.org/debian#g'
           grep -rn 'deb.debian.org' scripts
 
-      - name: Enable Atmel maXTouch touchscreen (0x4a)
-        run: |
-          set -eux
-          cd "$W"
-          # Mi 4C panels may use Atmel mXT336t at I2C 0x4a instead of Synaptics 0x70.
-          # Factory DTB (MIUI 6.1.7) declares atmel_mxt_ts_336t@4a; upstream only shipped RMI4.
-          python3 - <<'PY'
-          cfg = 'cfg/msm8992-libra.config'
-          s = open(cfg).read()
-          assert 'CONFIG_TOUCHSCREEN_ATMEL_MXT' not in s
-          s = s.replace('CONFIG_RMI4_F34=n',
-                        'CONFIG_RMI4_F34=n\nCONFIG_INPUT_TOUCHSCREEN=y\nCONFIG_TOUCHSCREEN_ATMEL_MXT=y')
-          assert 'CONFIG_TOUCHSCREEN_ATMEL_MXT=y' in s
-          open(cfg, 'w').write(s)
-          print('enabled CONFIG_TOUCHSCREEN_ATMEL_MXT=y')
-
-          dts = 'linux/arch/arm64/boot/dts/qcom/msm8992-xiaomi-libra.dts'
-          s = open(dts).read()
-          anchor = '\t\trmi4-f12@12 {\n\t\t\treg = <0x12>;\n\t\t\tsyna,sensor-type = <1>;\n\t\t};\n\t};\n};'
-          assert s.count(anchor) == 1, f'anchor count={s.count(anchor)}'
-          node = (
-            '\n\t/* Atmel mXT336t (Biel/Sharp panels) at 0x4a, aligned with factory x11 DTB. */'
-            '\n\tatmel_mxt_ts@4a {'
-            '\n\t\tcompatible = "atmel,maxtouch";'
-            '\n\t\treg = <0x4a>;'
-            '\n\t\tinterrupt-parent = <&tlmm>;'
-            '\n\t\tinterrupts = <61 IRQ_TYPE_LEVEL_LOW>;'
-            '\n\t\treset-gpios = <&tlmm 60 GPIO_ACTIVE_HIGH>;'
-            '\n\t\tvdda-supply = <&touch_vdd>;'
-            '\n\t\tvdd-supply = <&touch_vio>;'
-            '\n\t\tpinctrl-names = "default";'
-            '\n\t\tpinctrl-0 = <&touch_default>;'
-            '\n\t};'
-            '\n};'
-          )
-          s = s.replace(anchor, anchor[:-2] + node)
-          open(dts, 'w').write(s)
-          print('added atmel_mxt_ts@4a node to &blsp1_i2c2')
-          PY
-          grep -n 'CONFIG_TOUCHSCREEN_ATMEL_MXT' cfg/msm8992-libra.config
-          tail -32 linux/arch/arm64/boot/dts/qcom/msm8992-xiaomi-libra.dts | head -20
-
       - name: Build kernel, modules and DTB
         run: |
           set -eux
@@ -200,9 +157,24 @@ jobs:
         run: |
           set -eux
           cd "$W"
+          # Merge lk2nd @0 + Debian boot @512K into a single boot.img so one zip
+          # brings up the whole chain (stock LK -> lk2nd -> Debian) with no extra flash.
+          python3 - <<'PY'
+          import struct
+          lk2nd = open('boot/lk2nd-msm8992.img', 'rb').read()
+          debian = open('build/boot-libra-alpine-drm.img', 'rb').read()
+          OFFSET = 512 * 1024
+          assert len(lk2nd) <= OFFSET and debian[:8] == b'ANDROID!'
+          combined = lk2nd + bytes(OFFSET - len(lk2nd)) + debian
+          for off, tag in ((0, 'lk2nd'), (OFFSET, 'debian')):
+              assert combined[off:off + 8] == b'ANDROID!', tag
+              f = struct.unpack_from('<10I', combined, off + 8)
+              print(tag, 'kernel', f[0], 'ramdisk', f[2], 'dt', f[8], 'page', f[7])
+          open('build/boot-libra-combined.img', 'wb').write(combined)
+          PY
           PKG="$W/twrp-pkg"
           rm -rf "$PKG" && mkdir -p "$PKG/META-INF/com/google/android"
-          cp build/boot-libra-alpine-drm.img "$PKG/boot.img"
+          cp build/boot-libra-combined.img "$PKG/boot.img"
           # Store raw F2FS image gzip-compressed so the zip entry stays < 4 GiB (no ZIP64).
           gzip -1 -c build/debian-trixie-arm64.f2fs.img > "$PKG/userdata.img.gz"
           cat > "$PKG/META-INF/com/google/android/update-binary" <<'EOF'
@@ -225,7 +197,7 @@ jobs:
           umount /data 2>/dev/null
           umount /sdcard 2>/dev/null
           umount /mnt/sdcard 2>/dev/null
-          ui_print "- Flashing boot"
+          ui_print "- Flashing boot (lk2nd + Debian boot)"
           unzip -p "$ZIP" boot.img > /dev/block/bootdevice/by-name/boot || { ui_print "ERROR: boot flash failed"; exit 1; }
           ui_print "- Flashing userdata (4 GiB F2FS, please wait)"
           unzip -p "$ZIP" userdata.img.gz | gzip -dc > /dev/block/bootdevice/by-name/userdata || { ui_print "ERROR: userdata flash failed"; exit 1; }
@@ -233,11 +205,8 @@ jobs:
           ui_print "- Done. Reboot to Debian."
           EOF
           chmod 755 "$PKG/META-INF/com/google/android/update-binary"
-          head -3 "$PKG/META-INF/com/google/android/update-binary"
           (cd "$PKG" && zip -0 -r "$W/libra-debian-upstream-twrp.zip" META-INF boot.img userdata.img.gz)
           ls -lh "$W/libra-debian-upstream-twrp.zip"
-          cp build/debian-SHA256SUMS "$W/debian-SHA256SUMS"
-          cp build/debian-package-manifest.tsv "$W/debian-package-manifest.tsv"
 
       - name: Publish TWRP zip to GitHub Release
         env:
@@ -252,10 +221,10 @@ jobs:
             gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" >/dev/null 2>&1 || true
           fi
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
-            --title "libra Debian upstream (TWRP flashable)" \
-            --notes "Upstream linux-libra build without local performance patches, packed as a TWRP flashable zip. Place the zip on an external SD card or use ADB Sideload (NOT internal storage). It flashes boot and userdata (4 GiB F2FS); userdata will be erased." \
+            --title "libra Debian (TWRP flashable)" \
+            --notes "Upstream linux-libra + Debian 13 Xfce in one TWRP zip. boot.img already contains lk2nd @0 + Debian boot @512K, so flash this single zip only. Place it on an external SD card or use ADB Sideload (NOT internal storage). It flashes boot and userdata (4 GiB F2FS); userdata will be erased." \
             --target main \
-            "$W/libra-debian-upstream-twrp.zip" "$W/debian-SHA256SUMS" "$W/debian-package-manifest.tsv"
+            "$W/libra-debian-upstream-twrp.zip"
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,assets
 
       - name: Upload build metadata

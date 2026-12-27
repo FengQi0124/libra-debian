@@ -107,10 +107,10 @@ jobs:
           cd "$W"
           # Only local change vs upstream: modular Atmel mXT336t touch driver
           # for panels replaced with a 0x4a maXTouch IC.
-          python3 boot/apply-touch.py "$W"
+          python3 "$GITHUB_WORKSPACE/boot/apply-touch.py" "$W"
 
           # Overlay: X11 touch matrix, wallpaper, bundled noVNC.
-          cp -r overlay/. "$W/linux/tools/libra/debian/"
+          cp -r "$GITHUB_WORKSPACE/overlay/." "$W/linux/tools/libra/debian/"
           chmod 755 "$W/linux/tools/libra/debian/usr/local/bin/libra-novnc" \
                     "$W/linux/tools/libra/debian/usr/local/bin/libra-wallpaper"
 
@@ -128,7 +128,7 @@ jobs:
           a = 'serial-getty@ttyGS0.service'
           assert s.count(a) == 1
           s = s.replace(a, a + ' libra-novnc.service')
-          b = '/usr/local/bin/libra-brightness'
+          b = '/usr/sbin/libra-wayland-exit'
           assert s.count(b) == 1
           s = s.replace(b, b + ' /usr/local/bin/libra-novnc /usr/local/bin/libra-wallpaper')
           open(p, 'w').write(s)
@@ -185,7 +185,7 @@ jobs:
         run: |
           set -eux
           cd "$W"
-          python3 boot/inject-initrd.py \
+          python3 "$GITHUB_WORKSPACE/boot/inject-initrd.py" \
             --initrd "$W/build/debian-libra-initrd.cpio.gz" \
             --ko "$W/build/libra/drivers/base/firmware_loader/firmware_class.ko" \
             --ko "$W/build/libra/drivers/input/touchscreen/atmel_mxt_ts.ko"

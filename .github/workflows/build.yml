@@ -120,20 +120,21 @@ jobs:
           s = open(dts).read()
           anchor = '\t\trmi4-f12@12 {\n\t\t\treg = <0x12>;\n\t\t\tsyna,sensor-type = <1>;\n\t\t};\n\t};\n};'
           assert s.count(anchor) == 1, f'anchor count={s.count(anchor)}'
-          node = '''
-	/* Atmel mXT336t (Biel/Sharp panels) at 0x4a, aligned with factory x11 DTB. */
-	atmel_mxt_ts@4a {
-		compatible = "atmel,maxtouch";
-		reg = <0x4a>;
-		interrupt-parent = <&tlmm>;
-		interrupts = <61 IRQ_TYPE_LEVEL_LOW>;
-		reset-gpios = <&tlmm 60 GPIO_ACTIVE_HIGH>;
-		vdda-supply = <&touch_vdd>;
-		vdd-supply = <&touch_vio>;
-		pinctrl-names = "default";
-		pinctrl-0 = <&touch_default>;
-	};
-};'''
+          node = (
+            '\n\t/* Atmel mXT336t (Biel/Sharp panels) at 0x4a, aligned with factory x11 DTB. */'
+            '\n\tatmel_mxt_ts@4a {'
+            '\n\t\tcompatible = "atmel,maxtouch";'
+            '\n\t\treg = <0x4a>;'
+            '\n\t\tinterrupt-parent = <&tlmm>;'
+            '\n\t\tinterrupts = <61 IRQ_TYPE_LEVEL_LOW>;'
+            '\n\t\treset-gpios = <&tlmm 60 GPIO_ACTIVE_HIGH>;'
+            '\n\t\tvdda-supply = <&touch_vdd>;'
+            '\n\t\tvdd-supply = <&touch_vio>;'
+            '\n\t\tpinctrl-names = "default";'
+            '\n\t\tpinctrl-0 = <&touch_default>;'
+            '\n\t};'
+            '\n};'
+          )
           s = s.replace(anchor, anchor[:-2] + node)
           open(dts, 'w').write(s)
           print('added atmel_mxt_ts@4a node to &blsp1_i2c2')

@@ -1,4 +1,4 @@
-name: Build Libra Debian images (upstream, TWRP flashable)
+name: Build Libra Debian image (TWRP flashable)
 
 on:
   workflow_dispatch:
@@ -14,6 +14,8 @@ on:
   push:
     paths:
       - '.github/workflows/build.yml'
+      - 'boot/**'
+      - 'overlay/**'
 
 permissions:
   contents: write
@@ -99,6 +101,40 @@ jobs:
             's#https://mirrors.tuna.tsinghua.edu.cn/debian#https://deb.debian.org/debian#g'
           grep -rn 'deb.debian.org' scripts
 
+      - name: Apply local touch driver and desktop overlay
+        run: |
+          set -eux
+          cd "$W"
+          # Only local change vs upstream: modular Atmel mXT336t touch driver
+          # for panels replaced with a 0x4a maXTouch IC.
+          python3 boot/apply-touch.py "$W"
+
+          # Overlay: X11 touch matrix, wallpaper, bundled noVNC.
+          cp -r overlay/. "$W/linux/tools/libra/debian/"
+          chmod 755 "$W/linux/tools/libra/debian/usr/local/bin/libra-novnc" \
+                    "$W/linux/tools/libra/debian/usr/local/bin/libra-wallpaper"
+
+          # Install noVNC packages into the rootfs.
+          python3 - <<'PY'
+          p = 'scripts/configure-debian-rootfs.sh'
+          s = open(p).read()
+          assert s.count('btop fastfetch') == 1
+          s = s.replace('btop fastfetch', 'btop fastfetch novnc websockify x11vnc')
+          open(p, 'w').write(s)
+          print('added novnc websockify x11vnc to rootfs packages')
+
+          p = 'linux/tools/libra/debian/usr/sbin/libra-finalize-rootfs'
+          s = open(p).read()
+          a = 'serial-getty@ttyGS0.service'
+          assert s.count(a) == 1
+          s = s.replace(a, a + ' libra-novnc.service')
+          b = '/usr/local/bin/libra-brightness'
+          assert s.count(b) == 1
+          s = s.replace(b, b + ' /usr/local/bin/libra-novnc /usr/local/bin/libra-wallpaper')
+          open(p, 'w').write(s)
+          print('enabled libra-novnc.service and set overlay script permissions')
+          PY
+
       - name: Build kernel, modules and DTB
         run: |
           set -eux
@@ -145,6 +181,15 @@ jobs:
           PY
           sh scripts/build-debian-rootfs.sh
 
+      - name: Inject modular touch driver into initrd
+        run: |
+          set -eux
+          cd "$W"
+          python3 boot/inject-initrd.py \
+            --initrd "$W/build/debian-libra-initrd.cpio.gz" \
+            --ko "$W/build/libra/drivers/base/firmware_loader/firmware_class.ko" \
+            --ko "$W/build/libra/drivers/input/touchscreen/atmel_mxt_ts.ko"
+
       - name: Pack boot and raw F2FS images
         run: |
           set -eux
@@ -183,7 +228,7 @@ jobs:
           ZIP="$3"
           ui_print() { echo "ui_print $1" >> "$OUTFD"; echo "ui_print" >> "$OUTFD"; }
           ui_print "==================================="
-          ui_print " libra Debian (upstream) TWRP flash"
+          ui_print " libra Debian TWRP flash"
           ui_print "==================================="
           case "$ZIP" in
             /sideload/*) ;;
@@ -222,7 +267,7 @@ jobs:
           fi
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
             --title "libra Debian (TWRP flashable)" \
-            --notes "Upstream linux-libra + Debian 13 Xfce in one TWRP zip. boot.img already contains lk2nd @0 + Debian boot @512K, so flash this single zip only. Place it on an external SD card or use ADB Sideload (NOT internal storage). It flashes boot and userdata (4 GiB F2FS); userdata will be erased." \
+            --notes "Built from upstream dys0re/linux-libra (6143355) + Debian 13 Xfce, with a modular Atmel mXT336t touchscreen driver added for replaced panels. boot.img contains lk2nd @0 + Debian boot @512K, so flash this single zip only. Place it on an external SD card or use ADB Sideload (NOT internal storage). Flashing erases userdata (4 GiB F2FS). Login: libra / libra." \
             --target main \
             "$W/libra-debian-upstream-twrp.zip"
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,assets

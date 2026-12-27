@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Libra wallpaper
+Exec=/usr/local/bin/libra-wallpaper
+OnlyShowIn=XFCE;
+StartupNotify=false

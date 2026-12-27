@@ -1,0 +1,6 @@
+#!/bin/sh
+# Start x11vnc on :5900 and expose noVNC on :6080.
+# Note: the framebuffer refresh can be flaky on this device; input works reliably.
+set -eu
+x11vnc -auth guess -display :0 -forever -nopw -rfbport 5900 -shared -bg
+exec websockify --web=/usr/share/novnc 6080 localhost:5900
